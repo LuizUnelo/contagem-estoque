@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Contagem de estoque</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--ln:#e4e2dc;--ac:#b3261e;--ok:#1f7a3f;--warn:#a15c00}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--ln);padding:10px 14px}
+h1{font-size:18px;margin:0}.sub{color:var(--mut);font-size:13px}
+.bar{display:flex;gap:8px;margin-top:8px}.bar input{flex:1}
+input,select,button,textarea{font:inherit}input,select,textarea{padding:10px;border:1px solid var(--ln);border-radius:10px;background:#fff;width:100%}
+button{padding:10px 14px;border:0;border-radius:10px;background:#ecebe6;cursor:pointer}button.pri{background:var(--ac);color:#fff}button.ok{background:var(--ok);color:#fff}
+main{padding:12px 14px 120px;max-width:760px;margin:auto}
+.area{margin:18px 0 6px;font-weight:600;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+.it{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:10px;margin:6px 0}
+.it .n{flex:1;min-width:0}.it .n b{display:block;font-weight:500;font-size:15px}.it .n span{color:var(--mut);font-size:12px}
+.it input{width:92px;text-align:right}.it.feito{border-color:#9cc9a9;background:#f3faf5}.it.alvo{outline:3px solid #f0b400}
+.zero{padding:8px 10px;font-size:12px}
+footer{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--ln);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;justify-content:space-between}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:20}
+.modal.on{display:flex}.box{background:#fff;width:100%;max-width:560px;border-radius:16px 16px 0 0;padding:16px;max-height:90vh;overflow:auto}
+#leitor{width:100%;min-height:240px;background:#000;border-radius:12px;overflow:hidden}
+.lista-esc button{display:block;width:100%;text-align:left;margin:4px 0;background:#f3f2ee}
+.msg{padding:10px;border-radius:10px;margin:8px 0;font-size:14px}.msg.e{background:#fde8e6;color:#8a1c14}.msg.s{background:#e6f4ea;color:#14532d}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="titulo">Contagem de estoque</h1>
+  <div class="sub" id="quem"></div>
+  <div class="bar" id="barra">
+    <input id="busca" placeholder="Buscar item ou ler código (leitor Bluetooth)" autocomplete="off" inputmode="search">
+    <button id="bCam" title="Ler código com a câmera">📷</button>
+  </div>
+</header>
+
+<main id="app"><div class="msg">Carregando…</div></main>
+
+<footer id="rodape" class="hide">
+  <span id="prog" class="sub"></span>
+  <button class="pri" id="bEnviar">Enviar contagem</button>
+</footer>
+
+<!-- login -->
+<div class="modal" id="mLogin"><div class="box">
+  <h2 style="margin-top:0">Entrar</h2>
+  <p class="sub">Digite o seu PIN de contagem.</p>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+  <div id="loginMsg"></div>
+  <button class="pri" id="bEntrar" style="width:100%;margin-top:10px">Entrar</button>
+</div></div>
+
+<!-- câmera -->
+<div class="modal" id="mCam"><div class="box">
+  <div id="leitor"></div>
+  <p class="sub" id="camMsg">Aponte para o código de barras.</p>
+  <button id="bFecharCam" style="width:100%">Fechar</button>
+</div></div>
+
+<!-- código novo: escolher item -->
+<div class="modal" id="mNovo"><div class="box">
+  <h3 style="margin-top:0">Código novo: <span id="novoEan"></span></h3>
+  <p class="sub">Escolha o item. Da próxima vez esse código já abre direto.</p>
+  <input id="novoBusca" placeholder="Buscar o item">
+  <div class="lista-esc" id="novoLista"></div>
+  <button id="bFecharNovo" style="width:100%;margin-top:8px">Cancelar</button>
+</div></div>
+
+<!-- resumo -->
+<div class="modal" id="mResumo"><div class="box">
+  <h3 style="margin-top:0">Conferir e enviar</h3>
+  <div id="resumo"></div>
+  <label class="sub">Data da contagem</label><input id="dataCont" type="date">
+  <label class="sub">Observação (opcional)</label><textarea id="obs" rows="2"></textarea>
+  <div id="envMsg"></div>
+  <div style="display:flex;gap:8px;margin-top:10px"><button id="bVoltar" style="flex:1">Voltar</button><button class="ok" id="bConfirma" style="flex:2">Confirmar envio</button></div>
+</div></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const CASA=(new URLSearchParams(location.search).get('casa')||'').toUpperCase();
+let L=null, IT={}, EAN={}, cam=null, eanPendente=null;
+const KEY='contagem_'+CASA, KEYP='pin_'+CASA;
+let R=JSON.parse(localStorage.getItem(KEY)||'{"q":{},"p":{}}');
+const salvar=()=>{R.em=Date.now();localStorage.setItem(KEY,JSON.stringify(R));prog();};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=v=>{if(v===''||v==null)return null;const n=Number(String(v).trim().replace(/\./g,'').replace(',','.'));return isFinite(n)&&n>=0?n:NaN};
+const hoje=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+async function api(corpo){const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(corpo)});return r.json();}
+
+async function iniciar(){
+  if(!CASA){$('#app').innerHTML='<div class="msg e">Link sem a casa. Use o link que a Claudia mandou.</div>';return}
+  try{L=await (await fetch('listas/'+CASA+'.json',{cache:'no-cache'})).json()}catch(e){$('#app').innerHTML='<div class="msg e">Casa não encontrada.</div>';return}
+  L.itens.forEach(i=>IT[i.k]=i);(L.porc||[]).forEach(i=>IT[i.k]=Object.assign({porc:1,u:'porções',a:'Porcionados'},i));
+  $('#titulo').textContent='Contagem – '+L.nome;
+  try{EAN=Object.assign((await (await fetch(API_URL+'?acao=eans&casa='+CASA)).json()).eans||{},JSON.parse(localStorage.getItem('ean_'+CASA)||'{}'))}catch(e){EAN=JSON.parse(localStorage.getItem('ean_'+CASA)||'{}')}
+  const nome=sessionStorage.getItem(KEYP+'_nome');
+  if(sessionStorage.getItem(KEYP)&&nome){$('#quem').textContent='Contando: '+nome;}else $('#mLogin').classList.add('on');
+  desenhar();$('#rodape').classList.remove('hide');
+}
+function linha(i){const v=i.porc?R.p[i.k]:R.q[i.k];return `<div class="it ${v!=null&&v!==''?'feito':''}" id="it_${i.k}">
+  <div class="n"><b>${esc(i.n)}</b><span>${esc(i.porc?(i.g?i.g+' g por porção':'porções'):(i.ul||i.u))}</span></div>
+  <button class="zero" data-z="${i.k}">Sem estoque</button>
+  <input inputmode="decimal" data-k="${i.k}" value="${esc(v??'')}" placeholder="${esc(i.porc?'porções':i.u)}"></div>`}
+function desenhar(f=''){
+  const t=f.trim().toLowerCase();let h='',area='';
+  [...L.itens,...(L.porc||[]).map(p=>IT[p.k])].filter(i=>!t||i.n.toLowerCase().includes(t)||i.k.toLowerCase()===t).forEach(i=>{if(i.a!==area){area=i.a;h+=`<div class="area">${esc(area)}</div>`}h+=linha(i)});
+  $('#app').innerHTML=h||'<div class="msg">Nada encontrado.</div>';prog();
+}
+function prog(){const n=Object.values(R.q).filter(v=>v!=='').length+Object.values(R.p).filter(v=>v!=='').length;$('#prog').textContent=n+' de '+(L.itens.length+(L.porc||[]).length)+' itens preenchidos';}
+$('#app').addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;const i=IT[k];const n=num(e.target.value);e.target.style.borderColor=Number.isNaN(n)?'#b3261e':'';(i.porc?R.p:R.q)[k]=e.target.value;if(e.target.value==='')delete (i.porc?R.p:R.q)[k];e.target.closest('.it').classList.toggle('feito',e.target.value!=='');salvar()});
+$('#app').addEventListener('click',e=>{const k=e.target.dataset.z;if(!k)return;const i=IT[k];(i.porc?R.p:R.q)[k]='0';const inp=document.querySelector(`[data-k="${k}"]`);inp.value='0';inp.closest('.it').classList.add('feito');salvar()});
+$('#busca').addEventListener('input',e=>desenhar(e.target.value));
+$('#busca').addEventListener('keydown',e=>{if(e.key==='Enter'){const v=e.target.value.trim();if(/^\d{6,14}$/.test(v)){e.preventDefault();e.target.value='';lido(v)}}});
+
+// login
+$('#bEntrar').onclick=async()=>{const pin=$('#pin').value.trim();if(!pin)return;$('#loginMsg').innerHTML='<div class="msg">Conferindo…</div>';
+  try{const r=await api({acao:'login',pin,casa:CASA});if(!r.ok)throw new Error(r.erro);sessionStorage.setItem(KEYP,pin);sessionStorage.setItem(KEYP+'_nome',r.nome);$('#quem').textContent='Contando: '+r.nome;$('#mLogin').classList.remove('on')}
+  catch(e){$('#loginMsg').innerHTML='<div class="msg e">'+esc(e.message||'Sem conexão.')+'</div>'}};
+
+// leitura de código (câmera ou leitor Bluetooth)
+function irPara(k){desenhar('');const el=$('#it_'+k);if(!el)return;el.scrollIntoView({behavior:'smooth',block:'center'});el.classList.add('alvo');setTimeout(()=>el.classList.remove('alvo'),2500);const inp=el.querySelector('input');setTimeout(()=>inp.focus(),400)}
+function lido(ean){if(EAN[ean]&&IT[EAN[ean]])return irPara(EAN[ean]);eanPendente=ean;$('#novoEan').textContent=ean;$('#novoBusca').value='';listaNovo('');$('#mNovo').classList.add('on')}
+function listaNovo(t){t=t.toLowerCase();$('#novoLista').innerHTML=L.itens.filter(i=>!t||i.n.toLowerCase().includes(t)).slice(0,40).map(i=>`<button data-e="${i.k}">${esc(i.n)} <span class="sub">(${esc(i.u)})</span></button>`).join('')}
+$('#novoBusca').addEventListener('input',e=>listaNovo(e.target.value));
+$('#novoLista').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.e;EAN[eanPendente]=k;const loc=JSON.parse(localStorage.getItem('ean_'+CASA)||'{}');loc[eanPendente]=k;localStorage.setItem('ean_'+CASA,JSON.stringify(loc));$('#mNovo').classList.remove('on');irPara(k);
+  try{await api({acao:'ean',pin:sessionStorage.getItem(KEYP),casa:CASA,ean:eanPendente,codigo:k,item:IT[k].n})}catch(e){}});
+$('#bFecharNovo').onclick=()=>$('#mNovo').classList.remove('on');
+$('#bCam').onclick=async()=>{$('#mCam').classList.add('on');$('#camMsg').textContent='Aponte para o código de barras.';
+  try{cam=new Html5Qrcode('leitor',{formatsToSupport:[Html5QrcodeSupportedFormats.EAN_13,Html5QrcodeSupportedFormats.EAN_8,Html5QrcodeSupportedFormats.UPC_A,Html5QrcodeSupportedFormats.CODE_128]});
+    await cam.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:120}},async txt=>{await fechaCam();if(navigator.vibrate)navigator.vibrate(80);lido(txt.replace(/\D/g,''))})}
+  catch(e){$('#camMsg').textContent='Não consegui abrir a câmera. Libere a permissão da câmera no navegador.'}};
+async function fechaCam(){try{if(cam){await cam.stop();cam.clear()}}catch(e){}cam=null;$('#mCam').classList.remove('on')}
+$('#bFecharCam').onclick=fechaCam;
+
+// envio
+$('#bEnviar').onclick=()=>{const inval=[...Object.entries(R.q),...Object.entries(R.p)].filter(([k,v])=>Number.isNaN(num(v)));
+  const n=Object.keys(R.q).length,p=Object.keys(R.p).length,tot=L.itens.length;
+  $('#resumo').innerHTML=`<p><b>${n}</b> de ${tot} itens contados${p?`, <b>${p}</b> porcionados`:''}.</p>`+(inval.length?`<div class="msg e">${inval.length} item(ns) com número inválido – corrija antes de enviar.</div>`:'')+(n<tot?`<p class="sub">Faltam ${tot-n} itens. Pode enviar parcial e completar depois (sai como nova versão).</p>`:'');
+  $('#dataCont').value=$('#dataCont').value||hoje();$('#envMsg').innerHTML='';$('#bConfirma').disabled=!!inval.length;$('#mResumo').classList.add('on')};
+$('#bVoltar').onclick=()=>$('#mResumo').classList.remove('on');
+$('#bConfirma').onclick=async()=>{const b=$('#bConfirma');b.disabled=true;$('#envMsg').innerHTML='<div class="msg">Enviando…</div>';
+  const itens={},porc={};Object.entries(R.q).forEach(([k,v])=>itens[k]={q:num(v),n:IT[k].n,u:IT[k].u});Object.entries(R.p).forEach(([k,v])=>porc[k]={q:num(v),n:IT[k].n});
+  try{const r=await api({acao:'contagem',pin:sessionStorage.getItem(KEYP),casa:CASA,data:$('#dataCont').value,lv:L.lv,itens,porc,obs:$('#obs').value});if(!r.ok)throw new Error(r.erro);
+    $('#envMsg').innerHTML=`<div class="msg s">Contagem recebida (versão ${r.versao}). Obrigada, ${esc(r.nome)}!</div>`;R.enviado=Date.now();salvar()}
+  catch(e){$('#envMsg').innerHTML='<div class="msg e">'+esc(e.message||'Sem conexão. Tente de novo; nada foi perdido.')+'</div>';b.disabled=false}};
+iniciar();
+</script>
+</body>
+</html>
