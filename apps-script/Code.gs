@@ -10,6 +10,7 @@ const ABAS = {
   CONT: ['recebido_em','casa','data_contagem','versao','quem','codigo','item','unidade','quantidade','tipo','obs'],
   ENVIOS: ['recebido_em','casa','data_contagem','versao','quem','itens','porcionados','extras','lista_versao','obs'],
   EAN: ['ean','casa','codigo','item','quem','cadastrado_em'],
+  ORDEM: ['casa','area','codigos','quem','alterado_em'],
 };
 
 function aba_(nome) {
@@ -31,14 +32,40 @@ function quem_(pin, casa) {
   return { nome: p.nome };
 }
 
+function eans_(casa) {
+  const m = {};
+  aba_('EAN').getDataRange().getValues().slice(1).filter(r => r[1] === casa).forEach(r => m[String(r[0])] = r[2]);
+  return m;
+}
+function ordem_(casa) {
+  const m = {};
+  aba_('ORDEM').getDataRange().getValues().slice(1).filter(r => r[0] === casa).forEach(r => m[r[1]] = String(r[2]).split(','));
+  return m;
+}
+// valor típico de cada item = mediana das últimas 6 contagens (última versão de cada dia)
+function referencia_(casa) {
+  const v = aba_('CONT').getDataRange().getValues().slice(1).filter(r => r[1] === casa && r[5]);
+  const ult = {};
+  v.forEach(r => {
+    const d = Utilities.formatDate(new Date(r[2]), 'America/Sao_Paulo', 'yyyy-MM-dd'), k = r[5];
+    const ch = k + '|' + d;
+    if (!ult[ch] || r[3] >= ult[ch].v) ult[ch] = { k: k, d: d, v: r[3], q: Number(r[8]) };
+  });
+  const por = {};
+  Object.values(ult).forEach(o => (por[o.k] = por[o.k] || []).push(o));
+  const ref = {};
+  Object.entries(por).forEach(([k, l]) => {
+    l.sort((a, b) => a.d < b.d ? 1 : -1);
+    const q = l.slice(0, 6).map(o => o.q).filter(n => n > 0).sort((a, b) => a - b);
+    if (q.length >= 2) ref[k] = q[Math.floor(q.length / 2)];
+  });
+  return ref;
+}
+
 function doGet(e) {
-  const a = (e.parameter.acao || '').toLowerCase();
-  if (a === 'eans') {
-    const casa = e.parameter.casa;
-    const v = aba_('EAN').getDataRange().getValues().slice(1).filter(r => r[1] === casa);
-    const m = {}; v.forEach(r => m[String(r[0])] = r[2]);
-    return json_({ ok: true, eans: m });
-  }
+  const a = (e.parameter.acao || '').toLowerCase(), casa = e.parameter.casa;
+  if (a === 'eans') return json_({ ok: true, eans: eans_(casa) });
+  if (a === 'config') return json_({ ok: true, eans: eans_(casa), ordem: ordem_(casa), ref: referencia_(casa) });
   return json_({ ok: true, servico: 'contagem-estoque' });
 }
 
@@ -58,6 +85,15 @@ function doPost(e) {
       const sh = aba_('EAN'); const v = sh.getDataRange().getValues();
       const i = v.findIndex((r, n) => n > 0 && String(r[0]) === ean && r[1] === b.casa);
       const linha = [ean, b.casa, b.codigo, b.item || '', q.nome, agora];
+      if (i > 0) sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]); else sh.appendRow(linha);
+      return json_({ ok: true });
+    }
+
+    if (b.acao === 'ordem') {
+      if (!b.area || !Array.isArray(b.codigos)) return json_({ ok: false, erro: 'Ordem inválida.' });
+      const sh = aba_('ORDEM'); const v = sh.getDataRange().getValues();
+      const i = v.findIndex((r, n) => n > 0 && r[0] === b.casa && r[1] === b.area);
+      const linha = [b.casa, b.area, b.codigos.join(','), q.nome, agora];
       if (i > 0) sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]); else sh.appendRow(linha);
       return json_({ ok: true });
     }

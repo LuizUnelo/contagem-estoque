@@ -46,6 +46,9 @@ input{font:inherit}
 #leitor{width:100%;min-height:260px;background:#000;border-radius:14px;overflow:hidden}
 .pin{width:100%;padding:16px;font-size:26px;letter-spacing:.3em;text-align:center;border:2px solid var(--ln);border-radius:14px}
 .msg{padding:12px;border-radius:12px;margin:8px 0;font-size:15px}.msg.e{background:#fde8e6;color:#8a1c14}.msg.s{background:var(--okbg);color:#14532d}
+.li .mv{display:flex;gap:6px}.li .mv button{padding:8px 12px;font-size:18px;background:var(--key)}
+.campo{width:100%;padding:14px;border:1px solid var(--ln);border-radius:14px;font-size:17px;background:#fff;margin:4px 0 10px}
+.alerta{background:#fff4e0;border:2px solid #f0b400;border-radius:14px;padding:14px;margin:8px 0;font-size:17px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1b1b19;color:#fff;padding:12px 18px;border-radius:12px;font-size:15px;opacity:0;transition:.25s;z-index:30;pointer-events:none}.toast.on{opacity:.95}
 </style>
 </head>
@@ -60,7 +63,8 @@ input{font:inherit}
     <button class="big" id="bBuscar" style="background:var(--card);border:1px solid var(--ln)">🔍 Procurar item pelo nome</button>
     <div class="sub" style="margin:16px 2px 2px">Escolha onde vai contar:</div>
     <div id="areas"></div>
-    <button class="big pri" id="bEnviar" style="margin-top:18px">Enviar contagem</button>
+    <button class="big" id="bExtra" style="background:var(--card);border:1px dashed #b9b6ad;margin-top:14px">＋ Item que não está na lista <span id="nExtras" class="sub"></span></button>
+    <button class="big pri" id="bEnviar" style="margin-top:12px">Enviar contagem</button>
   </div>
 </section>
 
@@ -83,6 +87,7 @@ input{font:inherit}
   <h2 id="listaTit">Itens</h2>
   <input class="busca" id="listaBusca" placeholder="Digite parte do nome" autocomplete="off">
   <div id="listaItens"></div>
+  <button class="big" id="bOrdem">↕ Arrumar na ordem da prateleira</button>
   <button class="big" id="bFecharLista">Fechar</button>
 </div></div>
 
@@ -119,6 +124,27 @@ input{font:inherit}
   <button class="big" id="bVoltar">Voltar</button>
 </div></div>
 
+<!-- número estranho -->
+<div class="modal" id="mConf"><div class="box">
+  <h2>Confere esse número?</h2>
+  <div class="alerta" id="confTxt"></div>
+  <button class="big ok" id="bConfOk">Está certo, salvar</button>
+  <button class="big" id="bConfCorr">Corrigir</button>
+</div></div>
+
+<!-- item fora da lista -->
+<div class="modal" id="mExtra"><div class="box">
+  <h2>Item que não está na lista</h2>
+  <label class="sub">Nome do produto</label><input class="campo" id="exNome" autocomplete="off">
+  <label class="sub">Unidade</label>
+  <select class="campo" id="exUn"><option value="un">unidades</option><option value="kg">quilos (kg)</option><option value="cx">caixas</option><option value="pct">pacotes</option><option value="l">litros</option></select>
+  <label class="sub">Quantidade</label><input class="campo" id="exQ" inputmode="decimal" autocomplete="off">
+  <label class="sub">Observação (marca, tamanho…)</label><input class="campo" id="exObs" autocomplete="off">
+  <div id="exLista"></div>
+  <button class="big ok" id="bExSalvar">Adicionar</button>
+  <button class="big" id="bExFechar">Fechar</button>
+</div></div>
+
 <div class="toast" id="toast"></div>
 
 <script src="config.js"></script>
@@ -128,7 +154,7 @@ const $=s=>document.querySelector(s);
 const CASA=(new URLSearchParams(location.search).get('casa')||'').toUpperCase();
 const KEY='contagem_'+CASA, KEYP='pin_'+CASA;
 let L=null, IT={}, AREAS=[], EAN={}, cam=null, eanPend=null, area=null, idx=0, dig='';
-let R={q:{},p:{}};try{R=JSON.parse(localStorage.getItem(KEY))||R}catch(e){}
+let R={q:{},p:{},x:[],c:{}};let REF={},ORD={},arrumando=false;try{R=Object.assign(R,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const num=v=>{if(v===''||v==null)return null;const n=Number(String(v).replace(',','.'));return isFinite(n)&&n>=0?n:NaN};
 const fmt=v=>String(v).replace('.',',');
@@ -149,14 +175,18 @@ async function iniciar(){
   (L.porc||[]).forEach(p=>IT[p.k]=Object.assign({porc:1,u:'porções',ul:p.g?('porções de '+p.g+' g'):'porções',a:'Porcionados'},p));
   const ordem=[];Object.values(IT).forEach(i=>{if(!ordem.includes(i.a))ordem.push(i.a)});
   AREAS=ordem.map(a=>({nome:a,itens:Object.values(IT).filter(i=>i.a===a)}));
+  try{ORD=JSON.parse(localStorage.getItem('ordem_'+CASA)||'{}')}catch(e){}aplicaOrdem();
   $('#titulo').textContent='Contagem – '+L.nome;
   try{EAN=JSON.parse(localStorage.getItem('ean_'+CASA)||'{}')}catch(e){}
-  fetch(API_URL+'?acao=eans&casa='+CASA).then(r=>r.json()).then(j=>Object.assign(EAN,j.eans||{})).catch(()=>{});
+  fetch(API_URL+'?acao=config&casa='+CASA).then(r=>r.json()).then(j=>{Object.assign(EAN,j.eans||{});REF=j.ref||{};
+    if(j.ordem&&Object.keys(j.ordem).length){ORD=Object.assign(ORD,j.ordem);try{localStorage.setItem('ordem_'+CASA,JSON.stringify(ORD))}catch(e){}aplicaOrdem();if($('#tInicio').classList.contains('on'))inicio()}}).catch(()=>{});
   const nome=sessionStorage.getItem(KEYP+'_nome');
   if(sessionStorage.getItem(KEYP)&&nome)$('#quem').textContent='Contando: '+nome;else{$('#mLogin').classList.add('on');setTimeout(()=>$('#pin').focus(),200)}
   montaTeclado();inicio();
 }
-function inicio(){
+function aplicaOrdem(){AREAS.forEach(a=>{const o=ORD[a.nome];if(!o)return;const pos={};o.forEach((k,n)=>pos[k]=n);
+  a.itens.sort((x,y)=>(pos[x.k]??1e4)-(pos[y.k]??1e4))})}
+function inicio(){$('#nExtras').textContent=R.x.length?'('+R.x.length+')':'';
   let tot=0,ok=0;
   $('#areas').innerHTML=AREAS.map((a,n)=>{const f=a.itens.filter(feito).length;tot+=a.itens.length;ok+=f;
     return `<button class="area ${f===a.itens.length?'fim':''}" data-a="${n}"><span>${esc(a.nome)}</span><span class="q">${f===a.itens.length?'✓ ':''}${f} de ${a.itens.length}</span></button>`}).join('');
@@ -181,9 +211,15 @@ function mostra(){const i=area.itens[idx];dig='';
   $('#pos').textContent=(idx+1)+' de '+area.itens.length;visor();tela('tItem')}
 function proximo(){if(idx<area.itens.length-1){idx++;mostra()}else{toast('Área terminada');inicio()}}
 $('#bProx').onclick=()=>{const i=area.itens[idx];
-  if(dig!==''){const n=num(dig);if(Number.isNaN(n)){toast('Número inválido');return}setVal(i,String(n))}
+  if(dig!==''){const n=num(dig);if(Number.isNaN(n)){toast('Número inválido');return}
+    if(estranho(i,n)){pendente={i,n};$('#confTxt').innerHTML=`Você digitou <b>${fmt(n)} ${esc(i.porc?'porções':i.u)}</b> de ${esc(i.n)}.<br>Está bem diferente do que costuma ter. Confira antes de salvar.`;$('#mConf').classList.add('on');return}
+    delete R.c[i.k];setVal(i,String(n))}
   else if(!feito(i)){toast('Digite a quantidade ou toque em Sem estoque');return}
   vibra();proximo()};
+let pendente=null;
+function estranho(i,n){const r=REF[i.k];if(!r||n===0)return false;return (n>r*3&&n-r>=2)||(n<r/3&&r-n>=2)}
+$('#bConfOk').onclick=()=>{const {i,n}=pendente;R.c[i.k]=1;setVal(i,String(n));$('#mConf').classList.remove('on');vibra();proximo()};
+$('#bConfCorr').onclick=()=>{$('#mConf').classList.remove('on');dig='';visor()};
 $('#bZero').onclick=()=>{setVal(area.itens[idx],'0');vibra();toast('Sem estoque');proximo()};
 $('#bPular').onclick=()=>proximo();
 $('#bAnt').onclick=()=>{if(idx>0){idx--;mostra()}};
@@ -191,11 +227,20 @@ $('#bAreas').onclick=()=>inicio();
 
 // ---- listas (área ou busca geral)
 let listaModo='area';
-function abreLista(modo){listaModo=modo;$('#listaTit').textContent=modo==='area'?area.nome:'Procurar item';$('#listaBusca').value='';desenhaLista('');$('#mLista').classList.add('on');if(modo==='busca')setTimeout(()=>$('#listaBusca').focus(),200)}
+function abreLista(modo){listaModo=modo;arrumando=false;$('#bOrdem').textContent='↕ Arrumar na ordem da prateleira';$('#bOrdem').style.display=modo==='area'?'':'none';$('#listaBusca').style.display='';$('#listaTit').textContent=modo==='area'?area.nome:'Procurar item';$('#listaBusca').value='';desenhaLista('');$('#mLista').classList.add('on');if(modo==='busca')setTimeout(()=>$('#listaBusca').focus(),200)}
 function desenhaLista(t){t=t.trim().toLowerCase();const base=listaModo==='area'?area.itens:Object.values(IT);
+  if(arrumando){$('#listaItens').innerHTML='<div class="alerta">Ande pelo estoque e toque nos itens <b>na ordem em que aparecem</b> na prateleira. Tocou errado? Toque de novo para tirar. O que não tocar fica no fim.</div>'+area.itens.map(i=>{const p=rota.indexOf(i.k);return `<button class="li ${p>=0?'feito':''}" data-r="${i.k}"><span>${esc(i.n)}</span><span class="v">${p>=0?'<b>'+(p+1)+'º</b>':''}</span></button>`}).join('');return}
   $('#listaItens').innerHTML=base.filter(i=>!t||i.n.toLowerCase().includes(t)).slice(0,80).map(i=>`<button class="li ${feito(i)?'feito':''}" data-k="${i.k}"><span>${esc(i.n)}</span><span class="v">${feito(i)?fmt(val(i))+' '+esc(i.porc?'porç.':i.u):'—'}</span></button>`).join('')||'<p class="sub">Nada encontrado.</p>'}
 $('#listaBusca').oninput=e=>desenhaLista(e.target.value);
-$('#listaItens').onclick=e=>{const b=e.target.closest('[data-k]');if(!b)return;$('#mLista').classList.remove('on');irPara(b.dataset.k)};
+$('#listaItens').onclick=e=>{const m=e.target.closest('[data-r]');
+  if(m){const k=m.dataset.r,p=rota.indexOf(k);if(p>=0)rota.splice(p,1);else{rota.push(k);vibra()}$('#bOrdem').textContent='✓ Salvar ordem ('+rota.length+' marcados)';desenhaLista('');return}
+  const b=e.target.closest('[data-k]');if(!b)return;$('#mLista').classList.remove('on');irPara(b.dataset.k)};
+let rota=[];
+$('#bOrdem').onclick=async()=>{if(!arrumando){arrumando=true;rota=[];$('#listaBusca').style.display='none';$('#bOrdem').textContent='✓ Salvar ordem (0 marcados)';desenhaLista('');return}
+  if(!rota.length){arrumando=false;$('#mLista').classList.remove('on');return}
+  const resto=area.itens.map(i=>i.k).filter(k=>!rota.includes(k));ORD[area.nome]=rota.concat(resto);aplicaOrdem();try{localStorage.setItem('ordem_'+CASA,JSON.stringify(ORD))}catch(e){}
+  arrumando=false;$('#mLista').classList.remove('on');idx=0;mostra();toast('Ordem salva');
+  try{const r=await api({acao:'ordem',pin:sessionStorage.getItem(KEYP),casa:CASA,area:area.nome,codigos:ORD[area.nome]});if(!r.ok)toast(r.erro)}catch(e){toast('Ordem salva só neste celular (sem conexão)')}};
 $('#bLista').onclick=()=>abreLista('area');$('#bBuscar').onclick=()=>abreLista('busca');
 $('#bFecharLista').onclick=()=>$('#mLista').classList.remove('on');
 function irPara(k){const i=IT[k];area=AREAS.find(a=>a.nome===i.a);idx=area.itens.indexOf(i);mostra()}
@@ -229,15 +274,23 @@ document.addEventListener('keydown',e=>{if(document.activeElement&&document.acti
   const t=Date.now();if(t-ult>80)buf='';ult=t;
   if(e.key==='Enter'){if(buf.length>=6)lido(buf);buf=''}else if(/^\d$/.test(e.key))buf+=e.key});
 
+// ---- item fora da lista
+function exLista(){$('#exLista').innerHTML=R.x.map((x,n)=>`<div class="li"><span>${esc(x.n)} – ${fmt(x.q)} ${esc(x.u)}</span><span class="mv"><button data-x="${n}">✕</button></span></div>`).join('')}
+$('#bExtra').onclick=()=>{['#exNome','#exQ','#exObs'].forEach(s=>$(s).value='');exLista();$('#mExtra').classList.add('on')};
+$('#bExFechar').onclick=()=>{$('#mExtra').classList.remove('on');inicio()};
+$('#bExSalvar').onclick=()=>{const n=$('#exNome').value.trim(),q=num($('#exQ').value);if(!n||q==null||Number.isNaN(q)){toast('Preencha nome e quantidade');return}
+  R.x.push({n,u:$('#exUn').value,q,o:$('#exObs').value.trim()});salvar();['#exNome','#exQ','#exObs'].forEach(s=>$(s).value='');exLista();toast('Adicionado')};
+$('#exLista').onclick=e=>{const b=e.target.closest('[data-x]');if(!b)return;R.x.splice(+b.dataset.x,1);salvar();exLista()};
+
 // ---- envio
-$('#bEnviar').onclick=()=>{const tot=Object.keys(IT).length,n=Object.keys(R.q).length+Object.keys(R.p).length;
+$('#bEnviar').onclick=()=>{const tot=Object.keys(IT).length,n=Object.keys(R.q).length+Object.keys(R.p).length+R.x.length;
   const falta=AREAS.map(a=>[a.nome,a.itens.filter(i=>!feito(i)).length]).filter(x=>x[1]);
-  $('#resumo').innerHTML=`<p><b>${n}</b> de ${tot} itens contados.</p>`+(falta.length?`<p class="sub">Faltam: ${falta.map(x=>esc(x[0])+' ('+x[1]+')').join(', ')}. Pode enviar assim e completar depois; vai como nova versão.</p>`:'');
+  $('#resumo').innerHTML=`<p><b>${n-R.x.length}</b> de ${tot} itens contados${R.x.length?' + '+R.x.length+' fora da lista':''}.</p>`+(falta.length?`<p class="sub">Faltam: ${falta.map(x=>esc(x[0])+' ('+x[1]+')').join(', ')}. Pode enviar assim e completar depois; vai como nova versão.</p>`:'');
   $('#dataCont').value=$('#dataCont').value||hoje();$('#envMsg').innerHTML='';$('#bConfirma').disabled=!n;$('#mResumo').classList.add('on')};
 $('#bVoltar').onclick=()=>$('#mResumo').classList.remove('on');
 $('#bConfirma').onclick=async()=>{const b=$('#bConfirma');b.disabled=true;$('#envMsg').innerHTML='<div class="msg">Enviando…</div>';
-  const itens={},porc={};Object.entries(R.q).forEach(([k,v])=>IT[k]&&(itens[k]={q:num(v),n:IT[k].n,u:IT[k].u}));Object.entries(R.p).forEach(([k,v])=>IT[k]&&(porc[k]={q:num(v),n:IT[k].n}));
-  try{const r=await api({acao:'contagem',pin:sessionStorage.getItem(KEYP),casa:CASA,data:$('#dataCont').value,lv:L.lv,itens,porc,obs:$('#obs').value});if(!r.ok)throw new Error(r.erro);
+  const itens={},porc={};Object.entries(R.q).forEach(([k,v])=>IT[k]&&(itens[k]={q:num(v),n:IT[k].n,u:IT[k].u,o:R.c[k]?'confirmado: fora do normal':''}));Object.entries(R.p).forEach(([k,v])=>IT[k]&&(porc[k]={q:num(v),n:IT[k].n}));
+  try{const r=await api({acao:'contagem',pin:sessionStorage.getItem(KEYP),casa:CASA,data:$('#dataCont').value,lv:L.lv,itens,porc,extras:R.x,obs:$('#obs').value});if(!r.ok)throw new Error(r.erro);
     $('#envMsg').innerHTML=`<div class="msg s">Contagem recebida (versão ${r.versao}). Obrigada, ${esc(r.nome)}!</div>`;R.enviado=Date.now();salvar()}
   catch(e){$('#envMsg').innerHTML='<div class="msg e">'+esc(e.message||'Sem conexão. Tente de novo; nada foi perdido.')+'</div>';b.disabled=false}};
 iniciar();
