@@ -1,0 +1,5 @@
+{
+ "casa": "FPC",
+ "descricao": "Itens que saíram da lista de contagem (4 contagens seguidas zerados/em branco e sem compra no período). Voltam com o mesmo código se reaparecerem.",
+ "itens": []
+}
